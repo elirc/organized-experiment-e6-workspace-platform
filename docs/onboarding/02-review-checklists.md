@@ -24,8 +24,9 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- `ensureActionItemForIssue(...)` style logic creating duplicates when assignment events repeat.
+- `ensureActionItemForIssue(...)` style logic creating duplicates when assignment events repeat. (The current version matches on workspace + owner + source issue, `apps/api/src/data/store.ts:350-358`.)
 - Unread or archived counts drifting because only one path updates them.
+- A count and the list it summarises computed with different filters. This exists today: the bootstrap inbox summary counts the current member's notifications (`store.ts:125`), but the list next to it holds every member's notifications in the workspace (`126`).
 
 ## API Routes / Controllers
 
@@ -49,8 +50,9 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- Validating `statusId` as "a string" without checking that it belongs to the same workspace or issue type.
-- Returning a success stub for invites that never touches persistent state.
+- Validating `statusId` as "a string" without checking that it belongs to the same workspace or issue type. Neither the route nor the store checks this today (`routes/tracker.ts:29-41`, `store.ts:297-340`).
+- Returning a success stub that never touches state: invites (`apps/api/src/routes/workspaces.ts:35-50`), unsubscribe (`routes/inbox.ts:21-27`), and all of `routes/auth.ts`.
+- `schema.parse(request.body)` throwing a `ZodError` that Fastify reports as 500, because no error handler maps it to 400.
 
 ## Database Schema And Persistence Logic
 
@@ -124,8 +126,8 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- `clientMessageId` dedupe working for one path but not another.
-- Presence maps keeping stale members because disconnect cleanup is incomplete.
+- `clientMessageId` dedupe returning a cached result before the caller is checked (`store.ts:186-199`). `chat:send` then re-broadcasts the duplicate.
+- Presence maps keeping stale members because disconnect cleanup is incomplete. This exists today (`socket-server.ts:50-56`).
 
 ## Auth / Permissions / Security-Sensitive Paths
 
@@ -149,8 +151,10 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- Using `getWorkspaceBootstrap(...)` as a membership check in demo code and forgetting to strengthen it later.
-- Treating guest users as normal members because role distinctions exist in types but not in enforcement.
+- Using `getWorkspaceBootstrap(...)` as a membership check in demo code and forgetting to strengthen it later (`socket-server.ts:24`).
+- Treating guest users as normal members because role distinctions exist in types but not in enforcement. No store method checks a role today.
+- A new store method that forgets `getCurrentMemberId`. Fifteen route-reachable methods already lack it, including `updateWorkspaceSettings` (`store.ts:106-113`), `updateIssue` and `updateNotification`. The list is in `files/apps/api/src/data/store.ts.md`.
+- Trusting identity fields from the client: `doc:presence` takes `memberId` from the payload (`socket-server.ts:42-45`).
 
 ## Realtime Or Event-Driven Code
 
@@ -174,8 +178,9 @@ Good questions to ask:
 
 Subtle bugs a junior dev might miss:
 
-- A disconnect handler that only deletes empty maps, not the disconnected member's entry.
+- A disconnect handler that only deletes empty maps, not the disconnected member's entry. This is exactly what `socket-server.ts:50-56` does.
 - Presence fanout including stale cursors from prior sessions.
+- Keying presence by member instead of by socket, which means closing one tab should not erase the member's other tab. Today, nothing is erased at all.
 
 ## Error Handling And Observability
 
@@ -235,7 +240,9 @@ What to look for:
 - Coverage on multi-step flows rather than only trivial pure helpers.
 - Tests for failure cases, not just happy paths.
 
-Common failure modes:
+Current state: there are no tests in this snapshot. `package.json` has no `test` script, and `MemoryStore` takes no seed argument (`store.ts:35`), so a first test would either reuse the singleton or add a constructor parameter.
+
+Common failure modes (all currently true):
 
 - No tests around derived writes.
 - No tests around cross-workspace isolation.

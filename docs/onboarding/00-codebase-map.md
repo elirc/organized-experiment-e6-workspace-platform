@@ -1,5 +1,7 @@
 # Codebase Map
 
+> Snapshot note: this repo is an organized snapshot of the original code behind `elirc/e6`. That repo later reworked `store.ts` (adding a `requireMember` guard with roles, `StoreError`, and per-member inbox filtering) and `socket-server.ts` (adding `PresenceRegistry`), and added `apps/api/tests/` and an `astraupskill/` course. None of that is here. Its onboarding refinements were ported where they are stylistic or still true. The rest was rewritten against this snapshot's code.
+
 ## What Kind Of Application This Is
 
 This repository is a small full-stack monorepo for a workspace-centric team collaboration product. It includes:
@@ -45,7 +47,7 @@ Inference / likely intent:
 
 - `apps/api/src/data/store.ts`
 - `apps/api/src/data/seed.ts`
-- The store is the real center of behavior today.
+- The store is the real center of behavior today, including the only access check: `getCurrentMemberId` (`store.ts:61-69`) throws a plain `Error` for a non-member, which Fastify returns as a 500. Roughly half the public store methods never call it (see `files/apps/api/src/data/store.ts.md`).
 - Routes are intentionally thin; the store owns most mutation logic and derived state behavior.
 
 ### API Entry Points
@@ -181,13 +183,15 @@ What this teaches:
 - Do not assume the Prisma schema and runtime store are fully aligned; they represent two layers with different maturity levels.
 - When changing shared types, check both API and frontend code. Type changes ripple quickly.
 - When changing store mutations, look for hidden derived behaviors like action item creation or unread count updates.
-- Realtime membership checks are shallow right now. Be careful not to accidentally widen access when touching socket code.
+- Realtime membership checks are shallow right now. `workspace:join` checks membership by building a full bootstrap (`socket-server.ts:24`), but `doc:presence` checks nothing and trusts the `memberId` in the payload (`42-48`). Be careful not to widen access further when touching socket code.
+- There is no authentication. The acting user is the seed's `currentUserId` (`apps/api/src/data/seed.ts:745`), and the auth routes return that user for any credentials (`apps/api/src/routes/auth.ts:17-36`).
+- There are no tests in this snapshot: no test files and no `test` script in the root `package.json`.
 - Bootstrap payload changes are risky because many screens depend on the same response shape.
 
 ## Big Picture Risks / Complexity Hotspots
 
 - The bootstrap endpoint can become too large or too coupled if every new screen depends on it.
 - The in-memory store mixes state storage and business rules. That is fine for a demo, but it can become hard to test or scale if allowed to grow unchecked.
-- Realtime presence cleanup is a subtle area. Disconnect handling is easy to get wrong.
-- Permissions are modeled in types and schema, but runtime enforcement is still light. That gap matters.
+- Realtime presence cleanup is a subtle area. The disconnect handler (`socket-server.ts:50-56`) only deletes already-empty maps and never removes the departing client's entry, so presence only grows.
+- Permissions are modeled in types and schema, but runtime enforcement is still light, and that gap matters. No store method checks a role. Unguarded writes include `updateWorkspaceSettings`, `updateIssue`, `updateNotification` and `updateActionItem`.
 - The relational schema uses flexible `Json` fields for generic references. That increases extensibility, but it also means some integrity rules are pushed out of the database and into application code.

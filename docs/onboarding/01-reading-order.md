@@ -188,13 +188,6 @@ Trace through:
 
 Goal:
 
-- Compare how the code currently proves a user belongs to a workspace.
-- Ask yourself whether that proof would be strong enough in a production system.
-
-## How To Read Productively
-
-- Read for boundaries first, not details first.
-- Ask "where is the source of truth for this behavior?"
-- When you see a type, ask where it is validated at runtime.
-- When you see a route, ask whether it owns logic or delegates logic.
-- When you see a derived field like unread counts or linked action items, ask what keeps it consistent.
+- Compare how the code currently proves a user belongs to a workspace: `getCurrentMemberId` (`store.ts:61-69`), and the socket join's use of `getWorkspaceBootstrap` (`socket-server.ts:24`).
+- Find the store methods that never call `getCurrentMemberId`. Fifteen of them are reachable from a route, and four of those are writes. `files/apps/api/src/data/store.ts.md` lists them, but try it yourself first.
+- Note where the "current user" comes from (`seed.ts:745`), and ask whether that proof would be strong enough in a production system.

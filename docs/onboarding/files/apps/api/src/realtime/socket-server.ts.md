@@ -71,11 +71,13 @@ Important contracts:
 
 ## Things A Junior Dev Should Notice
 
-- The current membership check is indirect. It relies on `getWorkspaceBootstrap(...)` succeeding.
-- That may be acceptable in a demo, but it is thinner than a real auth boundary.
-- Presence cleanup is a likely weak spot.
-- On disconnect, the code deletes empty maps but does not clearly remove the disconnected member's presence entry.
+- The current membership check is indirect. It relies on `getWorkspaceBootstrap(...)` succeeding (`socket-server.ts:24`), which builds the whole workspace projection just to answer a yes/no question.
+- That may be acceptable in a demo, but it is thinner than a real auth boundary. There is no socket authentication at all: the "member" is always the seed's `currentUserId`.
+- `doc:presence` (`42-48`) is the weakest handler. It does no membership check, no validation, and no `try`. The `memberId`, `workspaceId` and `cursor` all come straight from the client payload (`45`). Any connected socket can therefore broadcast presence into **any** workspace room, even one it never joined, and can claim to be any member.
+- On disconnect (`50-56`), the code deletes maps that are already empty, but it never removes the departing socket's entry. Because nothing ever removes entries, no map ever becomes empty, so the loop does nothing in practice. Presence is keyed by `memberId`, not by socket, so a stale cursor stays until the same member sends a new one.
+- `workspace:join` and `chat:send` destructure their payload in the parameter list (`22`, `32`), before the `try`. A client that emits either event with no payload throws outside any error handling.
 - Broadcast scope matters a lot here. A room mistake can become a data leak.
+- HTTP CORS uses `config.origin` (`apps/api/src/app.ts:18-21`), but Socket.IO accepts any origin (`16-18`).
 
 ## Code Review Lens
 
@@ -100,15 +102,4 @@ Important contracts:
 - Identify exactly how a workspace room name is constructed.
 - Find one reason the current disconnect handling could leave stale presence behind.
 - Propose how you would test that one workspace never receives another workspace's broadcast.
-
-## Observed Facts vs Inference
-
-Observed from code:
-
-- This file handles workspace join, chat send, document presence, and disconnect cleanup.
-- It delegates message creation to the store.
-
-Inference / likely intent:
-
-- The author wants websocket behavior to remain thin and reuse domain logic where possible.
-- Presence handling is likely a placeholder for a more robust future design.
+- Rewrite `doc:presence` on paper so that the server derives `memberId` from `store.getCurrentMemberId(workspaceId)`, checks that the document exists in that workspace, and keys entries by `socket.id`. Then write the disconnect loop that removes exactly this socket's entries and broadcasts the shrunken lists. (The canonical repo, `elirc/e6`, later did this with a separate `PresenceRegistry`, which is not present in this snapshot.)

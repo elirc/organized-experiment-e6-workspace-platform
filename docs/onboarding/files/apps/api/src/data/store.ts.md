@@ -23,13 +23,13 @@ Broader concepts it teaches:
 
 ## Key Exports / Main Units
 
-- `MemoryStore`
-  Class that owns mutable in-memory state and exposes read/write methods.
-- `store`
+- `MemoryStore` (`store.ts:34-504`)
+  Class that owns mutable in-memory state and exposes read/write methods. Its state is a field initializer, `createSeedState()` (`35`). There is no constructor parameter, so a test cannot inject its own seed.
+- `store` (`506`)
   Singleton instance used by routes and realtime handlers.
-- `deriveInboxSummary`
-  Small helper that calculates unread/archive counts for a member.
-- `stamp`
+- `deriveInboxSummary` (`22-26`, module-private)
+  Small helper that counts unread, archived and direct-message notifications for one `memberId`.
+- `stamp` (`28-32`, module-private)
   Helper for generating audit-style timestamps and creator fields.
 
 ## How It Works
@@ -122,15 +122,23 @@ Important contracts:
 - Identify one method that is purely a read model builder and one that is a true business mutation.
 - Propose a test for preventing duplicate action items on repeated assignment events.
 
-## Observed Facts vs Inference
+## Verified Findings In This Snapshot
 
-Observed from code:
+**The only access check is `getCurrentMemberId`** (`61-69`). It throws a plain `Error`, which surfaces as HTTP 500 rather than 403. There are no role checks anywhere in the class. Here is which public methods call it:
 
-- This file owns workspace bootstrap assembly, message creation, issue creation/update, and action-item derivation.
-- It is stateful and mutable.
-- Routes and socket handlers both depend on it.
+- Call it: `getWorkspaceBootstrap`, `createChannel`, `createMessage` (only after the dedupe shortcut), `addReaction` (only after the message lookup), `listNotifications`, `createProject`, `createIssue`, `createDocument`, `createActionItem`, `createContact`, `createCompany`.
+- Do **not** call it: `updateWorkspaceSettings` (`106-113`), `listChannels`, `listMessages`, `updateNotification` (`266-276`), `listProjects`, `listIssues`, `getTrackerSnapshot`, `updateIssue` (`328-340`), `listDocuments`, `listDocumentRevisions`, `listActionItems`, `updateActionItem` (`442-455`), `listContacts`, `listActivities`, `listRelations`. Any of these runs for a non-member. The writes in this list matter most: anyone can rename a workspace or change its enabled modules, edit any issue, or mark another member's notification as read.
 
-Inference / likely intent:
+Other verified issues:
 
-- The author wants one central place for product behavior until a more formal service/repository split becomes necessary.
-- This file is a likely future refactor boundary once real persistence and tests are introduced.
+- **Bootstrap leaks other members' inbox.** `getWorkspaceBootstrap` filters `inbox.notifications` and `inbox.preferences` by workspace only (`126-127`), while the summary counts only the current member's items (`125`, `22-26`). With the seed data, Maya's bootstrap contains Arun's notification too, so the badge count and the list disagree. `listNotifications` (`250-264`) filters correctly, by member as well.
+- **`createMessage` does not check the channel.** The `clientMessageId` dedupe (`186-197`) returns a match before any membership check. The channel is then found by id alone (`213`), not by `workspaceId`, so a message can name another workspace's channel and bump that channel's `unreadCount`. If no channel matches, the message is still stored, just without an activity entry.
+- **`createIssue` trusts every reference** (`297-326`): project, type, status, assignee and labels are stored unchecked. The issue number is `count(issues in project) + 1` (`304`), so it repeats if issues are ever removed.
+- **Missing records become 500s**, because `getWorkspace`, `addReaction`, `updateNotification`, `updateIssue` and `updateActionItem` all throw a plain `Error`.
+- **Live objects leak out.** Methods return the state's own objects, so a caller that mutates a returned issue mutates the store.
+
+The canonical repo (`elirc/e6`) later added a `requireMember` guard with role lists, a `StoreError` carrying `statusCode`, and per-member inbox filtering. None of that is in this snapshot.
+
+## Exercise
+
+Without running anything, sort every public method into "throws for a non-member" or "runs for anyone", using only `getCurrentMemberId` call sites. Then take the four unguarded **writes** (`updateWorkspaceSettings`, `updateNotification`, `updateIssue`, `updateActionItem`) and write down which HTTP route reaches each (`routes/workspaces.ts`, `routes/inbox.ts`, `routes/tracker.ts`, `routes/planner.ts`).

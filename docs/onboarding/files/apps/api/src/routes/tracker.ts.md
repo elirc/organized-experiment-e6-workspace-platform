@@ -75,9 +75,11 @@ Important contracts:
 
 ## Things A Junior Dev Should Notice
 
-- Zod validates shapes, not deeper semantics.
-- A `statusId` being a string does not prove it belongs to the correct workspace or issue type.
-- The route does not visibly enforce permissions.
+- Zod validates shapes, not deeper semantics, and the store does not add them either. `createIssue` (`apps/api/src/data/store.ts:297-326`) stores `projectId`, `issueTypeId`, `statusId`, `assigneeMemberId` and `labelIds` exactly as sent. It even looks up the project without a workspace filter (`303`), so a `projectId` from another workspace borrows that project's key for the identifier.
+- `updateIssue` (`328-340`) does not call `getCurrentMemberId`, so it has **no** membership check. It `Object.assign`s the validated body, so any `statusId` string is accepted.
+- The route enforces nothing, and the store checks no roles anywhere. Any member, including the seeded `guest` (`member_zoe`, `seed.ts:215-218`), can create projects and issues.
+- `.parse(request.body)` throws a `ZodError` with no `statusCode`, and the app has no error handler, so a malformed body returns 500 rather than 400.
+- The PATCH schema (`tracker.ts:46-51`) makes every field optional and none nullable, so an issue cannot be unassigned through the API.
 - If tracker logic becomes more complex, the store may need a more explicit service split.
 
 ## Code Review Lens
@@ -102,14 +104,3 @@ Important contracts:
 - Identify one semantic validation that this route does not perform today.
 - Explain why `getTrackerSnapshot(...)` is more useful to the UI than a plain issue list.
 - Propose a regression test for duplicate action-item creation.
-
-## Observed Facts vs Inference
-
-Observed from code:
-
-- This file validates tracker request bodies with Zod and delegates to store methods.
-- Issue create/update flows route through store logic that can create action items.
-
-Inference / likely intent:
-
-- The author expects tracker to be one of the main orchestration points for work across modules.
